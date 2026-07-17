@@ -1,0 +1,48 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function userDoc(uid) { return get(/databases/$(database)/documents/users/$(uid)); }
+    function isAdmin() { return signedIn() && userDoc(request.auth.uid).data.role == 'admin'; }
+    function ownUserDocWithoutRoleEscalation(uid) {
+      return isOwner(uid) && (!('role' in request.resource.data) || request.resource.data.role == resource.data.role || !exists(/databases/$(database)/documents/users/$(uid)));
+    }
+
+    match /products/{productId} {
+      allow read: if resource.data.isActive == true || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow create: if isOwner(uid) && request.resource.data.role == 'customer';
+      allow read: if isOwner(uid) || isAdmin();
+      allow update: if ownUserDocWithoutRoleEscalation(uid) || isAdmin();
+      allow delete: if isAdmin();
+
+      match /cart/{productId} {
+        allow read, write: if isOwner(uid);
+      }
+      match /wishlist/{productId} {
+        allow read, write: if isOwner(uid);
+      }
+    }
+
+    match /orders/{orderId} {
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow update: if isAdmin() || (
+        signedIn()
+        && resource.data.userId == request.auth.uid
+        && resource.data.orderStatus == 'pending'
+        && request.resource.data.orderStatus == 'cancelled'
+      );
+      allow delete: if false;
+    }
+
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
